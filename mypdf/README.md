@@ -53,3 +53,9 @@ for PDF files.
 | `vendor/` | pdf.js, pdf-lib, fontkit, tesseract.js; see `tools/build-vendor.mjs` |
 
 After changing anything in `vendor/`, raise `VENDOR` in `sw.js`.
+
+## Publishing
+
+`.github/workflows/mypdf-pages.yml` publishes this folder to GitHub Pages
+whenever it changes on the default branch. If the default branch is renamed,
+update the branch name in that file.
