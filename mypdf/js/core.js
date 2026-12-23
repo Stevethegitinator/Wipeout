@@ -118,6 +118,7 @@ const isRedacted = (p) => p.items.some((i) => i.type === 'redact');
 /* ---------- feedback ---------- */
 function toast(msg, kind = '') {
   const el = h('div', { class: `toast ${kind}` }, msg);
+  $('#toasts').querySelectorAll('.toast:not(.error)').forEach((t) => t.remove());
   $('#toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 8000 : 4000);
 }

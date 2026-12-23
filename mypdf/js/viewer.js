@@ -29,7 +29,7 @@ async function pageRuns(page) {
         const m = pdfjsLib.Util.transform(vp.transform, i.transform);
         const size = Math.hypot(m[2], m[3]), st = tc.styles[i.fontName] || {};
         const angle = Math.round((Math.atan2(m[1], m[0]) * 180) / Math.PI);
-        const w = i.width * vp.scale, asc = st.ascent || 0.85, hgt = size * 1.12;
+        const w = i.width * vp.scale, asc = clamp(st.ascent || 0, 0.95, 1.3), hgt = size * (asc + clamp(-st.descent || 0, 0.27, 0.6)); // generous: redaction relies on it
         // Centre of the run, so angled text gets a correct rotated box too.
         const [cx, cy] = rotVec(w / 2, -size * asc + hgt / 2, angle);
         return { str: i.str, x: m[4] + cx - w / 2, y: m[5] + cy - hgt / 2, w, h: hgt, rot: angle, size, base: m[5], family: st.fontFamily || 'sans-serif', fontName: i.fontName, eol: i.hasEOL };
@@ -155,7 +155,7 @@ const Viewer = {
     if (App.tool === 'edittext') {
       const lines = [...groupLines(runs), ...groupLines(words.map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t })))].filter((l) => !l.rot);
       v.text.replaceChildren(...lines.map((l) => h('button', { class: 'line-target', 'aria-label': `Edit “${l.str}”`, title: 'Edit this text', style: { left: `${l.x - 2}px`, top: `${l.y - 1}px`, width: `${l.w + 4}px`, height: `${l.h + 2}px` }, onclick: () => replaceLine(page, v, l) })));
-      if (!lines.length) toastOnce('No editable text here. For a scan, run Recognise text first.');
+      if (!lines.length && page.id === App.current) toastOnce('No editable text here. For a scan, run Recognise text first.');
       return;
     }
     v.text.replaceChildren(...[...runs, ...words].map((r) => {
@@ -170,7 +170,8 @@ const Viewer = {
   },
   renderSelection(v, page) {
     const it = page.items.find((i) => i.id === App.selected);
-    if (!it || App.editing) { v.sel.replaceChildren(); return; }
+    if (App.editing) return;
+    if (!it) { v.sel.replaceChildren(); return; }
     const isLine = it.type === 'line' || it.type === 'arrow';
     const frame = h('div', { class: `frame ${isLine ? 'bare' : ''}`, style: { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px`, height: `${it.h}px`, transform: `rotate(${it.rot || 0}deg)` } });
     const handle = (cls, x, y, data) => frame.append(h('div', { class: `handle ${cls}`, style: { left: `${x * 100}%`, top: `${y * 100}%` }, ...data }));
@@ -244,15 +245,16 @@ const Viewer = {
   /* ----- pointer input ----- */
   down(e) {
     if (e.button || e.target.closest('.editor, .l-forms > *, .line-target')) return;
-    const el = e.target.closest('.page');
-    if (App.editing) finishEditing();
+    let hit = e.target;
+    const el = hit.closest('.page');
+    if (App.editing) { finishEditing(); hit = document.elementFromPoint(e.clientX, e.clientY) || hit; }
     if (!el) { select(null); return; }
     const v = this.views.get(el.dataset.id), page = pageById(el.dataset.id);
     const start = this.point(v, e);
     if (App.tool === 'select') {
-      const frame = e.target.closest('.frame');
-      if (frame && e.target.matches('.handle, .col-grip')) return this.resize(e, v, page, e.target.dataset);
-      const itemEl = e.target.closest('.l-items .item');
+      const frame = hit.closest('.frame');
+      if (frame && hit.matches('.handle, .col-grip')) return this.resize(e, v, page, hit.dataset);
+      const itemEl = hit.closest('.l-items .item');
       if (!itemEl) { select(null); return; }
       e.preventDefault();
       document.activeElement?.blur?.();
@@ -267,8 +269,8 @@ const Viewer = {
     this.create(e, v, page, start);
   },
   /** Follows the pointer; one undo step for the whole gesture. */
-  drag(e, v, move, done) {
-    const before = Hist.begin(), id = e.pointerId;
+  drag(e, v, move, done, before = Hist.begin()) {
+    const id = e.pointerId;
     let moved = false;
     const onMove = (ev) => {
       if (ev.pointerId !== id) return;
@@ -349,7 +351,7 @@ const Viewer = {
       place(); // a tap leaves a dot
       const before = Hist.begin();
       page.items.push(base);
-      this.drag(e, v, (p) => { pts.push(p); place(); }, () => { Hist.end(before); });
+      this.drag(e, v, (p) => { pts.push(p); place(); }, null, before);
       return;
     }
     const isLine = tool === 'line' || tool === 'arrow';
@@ -400,6 +402,7 @@ function startTextEdit(page, it, before = Hist.begin()) {
     onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); finishEditing(); } },
   });
   App.editing = {
+    id: it.id,
     restyle: () => Object.assign(area.style, { font: cssFont(it), lineHeight: `${it.size * it.lh}px`, color: it.color, textAlign: it.align, background: it.bg || 'transparent', height: `${fitItem(it).h}px` }),
     finish: () => {
       if (!it.text.trim()) { page.items.splice(page.items.indexOf(it), 1); App.selected = null; }
@@ -407,7 +410,6 @@ function startTextEdit(page, it, before = Hist.begin()) {
     },
   };
   refresh();
-  v.items.querySelector(`[data-id="${it.id}"]`)?.classList.add('hidden');
   v.sel.replaceChildren(area);
   area.focus();
   if (it.text) area.select();
@@ -460,10 +462,7 @@ function startCellEdit(page, it, r, c) {
     redraw();
     area.focus(); area.select();
   };
-  const redraw = () => {
-    v.items.replaceChildren(...page.items.map(renderItem));
-    v.items.querySelector(`[data-id="${it.id}"] [data-r="${r}"][data-c="${c}"]`)?.classList.add('hidden');
-  };
+  const redraw = () => v.items.replaceChildren(...page.items.map(renderItem));
   App.editing = { restyle: () => { fitItem(it); open(); }, finish: () => { if (!Hist.end(before)) refresh(); } };
   refresh();
   open();

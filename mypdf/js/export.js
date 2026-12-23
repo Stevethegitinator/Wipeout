@@ -31,17 +31,17 @@ function makeResources(out) {
   let kit = false, uniKit = null;
   const once = (map, key, make) => { if (!map.has(key)) map.set(key, make()); return map.get(key); };
   return {
+    // Fonts go in whole: fontkit's subsetting fails on accented letters such as Ł.
     /** A font able to show the text, or null when only the browser can draw it. */
     async font(text, o) {
       const name = pdfFontName(o);
-      const std = await once(fonts, name, () => out.embedFont(name));
-      try { std.encodeText(text); return std; } catch { /* not in the basic Latin set */ }
+      if (Metrics.encodable(text)) return once(fonts, name, () => out.embedFont(name));
       await loadScript('vendor/pdf-fonts.js');
       const file = `LiberationSans-${o.bold ? (o.italic ? 'BoldItalic' : 'Bold') : o.italic ? 'Italic' : 'Regular'}.ttf`;
       uniKit ||= fontkit.create(fromBase64(PDF_FONTS['LiberationSans-Regular.ttf']));
       if (![...text].every((c) => uniKit.hasGlyphForCodePoint(c.codePointAt(0)))) return null;
       if (!kit) { out.registerFontkit(fontkit); kit = true; }
-      return once(fonts, file, () => out.embedFont(fromBase64(PDF_FONTS[file]), { subset: true }));
+      return once(fonts, file, () => out.embedFont(fromBase64(PDF_FONTS[file]), { subset: false }));
     },
     image(id) {
       const a = App.assets.get(id);
@@ -181,15 +181,16 @@ async function applyForm(src, srcDoc, flatten) {
     } catch (e) { console.warn('Form field', name, e); toast(`The field “${name}” could not be filled in.`, 'error'); }
   }
   // Values with characters outside basic Latin need a fuller font.
-  const plain = await srcDoc.embedFont(L.StandardFonts.Helvetica);
-  let font = plain;
-  try { plain.encodeText(Object.values(values).flat().join(' ').replace(/\s/g, ' ')); } catch {
+  let font;
+  if (Metrics.encodable(Object.values(values).flat().join(' ').replace(/\s/g, ' '))) font = await srcDoc.embedFont(L.StandardFonts.Helvetica);
+  else {
     await loadScript('vendor/pdf-fonts.js');
     srcDoc.registerFontkit(fontkit);
-    font = await srcDoc.embedFont(fromBase64(PDF_FONTS['LiberationSans-Regular.ttf']), { subset: true });
+    font = await srcDoc.embedFont(fromBase64(PDF_FONTS['LiberationSans-Regular.ttf']), { subset: false });
   }
   form.updateFieldAppearances(font);
   if (flatten) form.flatten({ updateFieldAppearances: false });
+  await srcDoc.flush(); // write the fonts now, before pages are copied out
 }
 
 /** Rebuilds the form dictionary so fields stay fillable in the new file. */

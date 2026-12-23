@@ -37,10 +37,16 @@ const dir = (d) => Object.fromEntries(fs.readdirSync(`${nm}/${d}`)
 write('pdf-fonts.js', `window.PDF_FONTS=${JSON.stringify(dir('pdfjs-dist/standard_fonts'))};`);
 write('pdf-cmaps.js', `window.PDF_CMAPS=${JSON.stringify(dir('pdfjs-dist/cmaps'))};`);
 
+// tesseract.js 7.0.0 passes a supplied model's bytes where its name belongs.
+const fixLangs = (s) => {
+  const fixed = s.replaceAll('"string"==typeof t?t:t.data', '"string"==typeof t?t:t.code');
+  if (fixed === s) throw new Error('tesseract.js changed: check whether the language name fix is still needed');
+  return fixed;
+};
 // Text recognition: engine, worker and English model in one lazily loaded file.
 const worker = `${strip(read('tesseract.js-core/tesseract-core-simd-lstm.wasm.js'))}
 ;self.TesseractCore=self.TesseractCore||self.TesseractCoreWASM;
-${strip(read('tesseract.js/dist/worker.min.js'))}`;
+${fixLangs(strip(read('tesseract.js/dist/worker.min.js')))}`;
 write('ocr.js', `${strip(read('tesseract.js/dist/tesseract.min.js'))}
 ;window.OCR_WORKER_SOURCE=${asString(worker)};
 window.OCR_ENG_MODEL=${JSON.stringify(read('@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'base64'))};`);

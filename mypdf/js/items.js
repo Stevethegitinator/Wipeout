@@ -26,13 +26,17 @@ const Metrics = {
       const name = PDFLib.StandardFonts[n];
       this.fonts[name] = await doc.embedFont(name);
     }
+    this.basic = new Set(this.fonts[PDFLib.StandardFonts.Helvetica].getCharacterSet());
   },
+  /** Can the fonts built into every PDF reader show this? (pdf-lib would write "?" otherwise.) */
+  encodable(s) { return [...s].every((c) => this.basic.has(c.codePointAt(0))); },
   /** Width of one character at size 1. Falls back to the browser's own fonts. */
   char(ch, o) {
     const name = pdfFontName(o), key = name + ch;
     let w = this.widths.get(key);
     if (w === undefined) {
-      try { w = this.fonts[name].widthOfTextAtSize(ch, 1); } catch {
+      if (this.encodable(ch)) w = this.fonts[name].widthOfTextAtSize(ch, 1);
+      else {
         measureCtx.font = cssFont(o, 100);
         w = measureCtx.measureText(ch).width / 100;
       }
@@ -200,7 +204,7 @@ const tableRowFill = (it, r) => (it.header && r === 0 ? it.headerBg : it.zebra &
 
 function renderItem(it) {
   const el = h('div', {
-    class: `item ${it.type}`, 'data-id': it.id,
+    class: `item ${it.type}${App.editing?.id === it.id ? ' hidden' : ''}`, 'data-id': it.id,
     style: { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px`, height: `${it.h}px`, transform: it.rot ? `rotate(${it.rot}deg)` : '', opacity: it.opacity ?? 1 },
   });
   if (it.type === 'highlight') el.style.background = it.color;
